@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Sphere Audio Visualizer</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            background: #000000;
+            overflow: hidden;
+            height: 100vh;
+            width: 100vw;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+        
+        #ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            z-index: 10;
+            pointer-events: none;
+        }
+        
+        #file-input-container {
+            pointer-events: auto;
+            margin-bottom: 30px;
+        }
+        
+        #file-input {
+            display: none;
+        }
+        
+        #upload-btn {
+            background: rgba(255, 255, 255, 0.15);
+            color: white;
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            padding: 12px 25px;
+            font-size: 18px;
+            border-radius: 30px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            backdrop-filter: blur(5px);
+        }
+        
+        #upload-btn:hover {
+            background: rgba(255, 255, 255, 0.25);
+            transform: scale(1.05);
+        }
+        
+        #title {
+            font-size: 2.5rem;
+            margin-bottom: 15px;
+            text-align: center;
+            text-shadow: 0 0 10px rgba(0, 150, 255, 0.7);
+        }
+        
+        #instructions {
+            font-size: 1.1rem;
+            text-align: center;
+            max-width: 600px;
+            margin-bottom: 30px;
+            line-height: 1.6;
+            opacity: 0.8;
+        }
+        
+        #visualizer-title {
+            position: absolute;
+            bottom: 30px;
+            width: 100%;
+            text-align: center;
+            font-size: 1rem;
+            opacity: 0.6;
+        }
+        
+        .hidden {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="canvas-container"></div>
+    
+    <div id="ui-overlay">
+        <h1 id="title">3D Sphere Audio Visualizer</h1>
+        <p id="instructions">Upload an audio file to visualize its frequencies on a 3D sphere. The sphere will react in real-time to the audio's frequency spectrum.</p>
+        
+        <div id="file-input-container">
+            <input type="file" id="file-input" accept="audio/*">
+            <button id="upload-btn">Select Audio File</button>
+        </div>
+    </div>
+    
+    <div id="visualizer-title" class="hidden">3D Sphere Audio Visualizer | Three.js + Web Audio API</div>
+
+    <!-- Include Three.js from CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    
+    <script>
+        // Main variables
+        let scene, camera, renderer, sphere, audioContext, analyser, dataArray;
+        let audioElement, audioSource;
+        let animationId;
+        let isPlaying = false;
+        
+        // Initialize Three.js
+        function init() {
+            // Create scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x000000);
+            
+            // Create camera
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 5;
+            
+            // Create renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+            
+            // Create sphere geometry
+            const geometry = new THREE.SphereGeometry(2, 64, 64);
+            
+            // Create material with wireframe
+            const material = new THREE.MeshBasicMaterial({
+                color: 0x00aaff,
+                wireframe: true,
+                transparent: true,
+                opacity: 0.8
+            });
+            
+            // Create sphere mesh
+            sphere = new THREE.Mesh(geometry, material);
+            scene.add(sphere);
+            
+            // Add ambient light
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+            scene.add(ambientLight);
+            
+            // Add directional light
+            const directionalLight = new THREE.DirectionalLight(0x00aaff, 1);
+            directionalLight.position.set(5, 5, 5);
+            scene.add(directionalLight);
+            
+            // Handle window resize
+            window.addEventListener('resize', onWindowResize);
+            
+            // Start animation loop
+            animate();
+        }
+        
+        // Animation loop
+        function animate() {
+            animationId = requestAnimationFrame(animate);
+            
+            // Rotate sphere slowly
+            if (sphere) {
+                sphere.rotation.x += 0.002;
+                sphere.rotation.y += 0.003;
+            }
+            
+            // Update sphere based on audio data if available
+            if (analyser && dataArray) {
+                analyser.getByteFrequencyData(dataArray);
+                
+                // Modify sphere vertices based on frequency data
+                const vertices = sphere.geometry.attributes.position;
+                const originalPositions = sphere.geometry.userData.originalPositions;
+                
+                if (!originalPositions) {
+                    // Store original positions on first run
+                    sphere.geometry.userData.originalPositions = [];
+                    for (let i = 0; i < vertices.count; i++) {
+                        const originalPos = new THREE.Vector3();
+                        originalPos.fromBufferAttribute(vertices, i);
+                        sphere.geometry.userData.originalPositions.push(originalPos.clone());
+                    }
+                }
+                
+                // Apply frequency data to vertices
+                const frequencyData = dataArray;
+                const vertexCount = vertices.count;
+                const frequencyBinCount = frequencyData.length;
+                
+                for (let i = 0; i < vertexCount; i++) {
+                    const originalPos = sphere.geometry.userData.originalPositions[i];
+                    const direction = originalPos.clone().normalize();
+                    
+                    // Map vertex to frequency bin
+                    const phi = Math.acos(originalPos.y / originalPos.length());
+                    const theta = Math.atan2(originalPos.z, originalPos.x);
+                    const binIndex = Math.floor((theta + Math.PI) / (2 * Math.PI) * frequencyBinCount) % frequencyBinCount;
+                    
+                    // Get frequency value (0-255)
+                    const frequencyValue = frequencyData[binIndex] / 255;
+                    
+                    // Scale vertex based on frequency
+                    const scaleFactor = 1 + frequencyValue * 0.5;
+                    vertices.setXYZ(
+                        i,
+                        originalPos.x * scaleFactor,
+                        originalPos.y * scaleFactor,
+                        originalPos.z * scaleFactor
+                    );
+                }
+                
+                vertices.needsUpdate = true;
+                sphere.geometry.computeVertexNormals();
+            }
+            
+            renderer.render(scene, camera);
+        }
+        
+        // Handle window resize
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+        
+        // Initialize audio context
+        function initAudio() {
+            // Create audio context
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            
+            // Create analyser
+            analyser = audioContext.createAnalyser();
+            analyser.fftSize = 256;
+            analyser.smoothingTimeConstant = 0.8;
+            
+            // Create data array
+            const bufferLength = analyser.frequencyBinCount;
+            dataArray = new Uint8Array(bufferLength);
+        }
+        
+        // Handle file input
+        document.getElementById('file-input').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            
+            // Hide UI overlay
+            document.getElementById('ui-overlay').classList.add('hidden');
+            document.getElementById('visualizer-title').classList.remove('hidden');
+            
+            // Create audio element
+            if (audioElement) {
+                audioElement.pause();
+                URL.revokeObjectURL(audioElement.src);
+            }
+            
+            const url = URL.createObjectURL(file);
+            audioElement = new Audio(url);
+            
+            // Handle audio loading
+            audioElement.addEventListener('canplay', function() {
+                if (!audioContext) {
+                    initAudio();
+                }
+                
+                // Create audio source
+                if (audioSource) {
+                    audioSource.disconnect();
+                }
+                audioSource = audioContext.createMediaElementSource(audioElement);
+                audioSource.connect(analyser);
+                analyser.connect(audioContext.destination);
+                
+                // Start playing
+                audioElement.play();
+                isPlaying = true;
+            });
+            
+            // Handle audio end
+            audioElement.addEventListener('ended', function() {
+                isPlaying = false;
+            });
+            
+            // Handle errors
+            audioElement.addEventListener('error', function() {
+                console.error('Error loading audio file');
+                alert('Error loading audio file. Please try another file.');
+                document.getElementById('ui-overlay').classList.remove('hidden');
+                document.getElementById('visualizer-title').classList.add('hidden');
+            });
+        });
+        
+        // Handle upload button click
+        document.getElementById('upload-btn').addEventListener('click', function() {
+            document.getElementById('file-input').click();
+        });
+        
+        // Initialize the application
+        window.addEventListener('load', init);
+    </script>
+</body>
+</html>
+
